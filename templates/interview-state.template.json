@@ -1,0 +1,43 @@
+{
+  "schema_version": "1.1.0",
+  "phase": "01",
+  "phase_status": "PENDING",
+  "pending_action": null,
+  "revision": 0,
+  "published_revision": null,
+  "interview_round": 0,
+  "budget": {
+    "target_rounds": 3,
+    "max_rounds": 4,
+    "max_questions_per_round": 3,
+    "max_retries_per_issue": 1,
+    "issue_attempts": {}
+  },
+  "review": {
+    "status": "NOT_STARTED",
+    "reviewed_revision": null,
+    "approved_revision": null,
+    "approved_at": null
+  },
+  "requirements": {
+    "R01": { "status": "MISSING", "maturity": "NONE", "value": null, "source": null },
+    "R02": { "status": "MISSING", "maturity": "NONE", "value": null, "source": null },
+    "R03": { "status": "MISSING", "maturity": "NONE", "value": null, "source": null },
+    "R04": { "status": "MISSING", "maturity": "NONE", "value": null, "source": null },
+    "R05": { "status": "MISSING", "maturity": "NONE", "value": null, "source": null },
+    "R06": { "status": "MISSING", "maturity": "NONE", "value": null, "source": null },
+    "R07": { "status": "MISSING", "maturity": "NONE", "value": null, "source": null },
+    "R08": { "status": "MISSING", "maturity": "NONE", "value": null, "source": null },
+    "R09": { "status": "MISSING", "maturity": "NONE", "value": null, "source": null },
+    "R10": { "status": "MISSING", "maturity": "NONE", "value": null, "source": null },
+    "R11": { "status": "MISSING", "maturity": "NONE", "value": null, "source": null },
+    "R12": { "status": "MISSING", "maturity": "NONE", "value": null, "source": null }
+  },
+  "pending_questions": [],
+  "deferred_decisions": [],
+  "blockers": [],
+  "timestamps": {
+    "created_at": null,
+    "updated_at": null
+  }
+}
