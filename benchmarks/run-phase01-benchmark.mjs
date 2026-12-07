@@ -73,7 +73,7 @@ try {
     "workflows/phase-01-specify.md",
     "references/specify/requirement-matrix.md",
     "references/specify/interview-rules.md",
-    "references/specify/change-management.md",
+    "references/shared/change-management.md",
     "checklists/phase-01-gate.md",
     "templates/interview-state.template.json",
     "templates/requirements.template.md",
@@ -280,7 +280,7 @@ try {
     totalMs += rFin2.ms; cliCalls++;
     assert.equal(rFin2.data.phase_status, "PASSED");
 
-    const loadedSkillFiles = ["SKILL.md", "workflows/phase-01-specify.md", "references/specify/change-management.md"];
+    const loadedSkillFiles = ["SKILL.md", "workflows/phase-01-specify.md", "references/shared/change-management.md"];
     const docSaved = stateFileTokens(dir, "REQUIREMENTS.md").est_tokens;
     const stateFinal = stateFileTokens(dir, "interview-state.json");
 

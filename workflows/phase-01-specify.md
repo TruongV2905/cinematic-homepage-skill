@@ -12,7 +12,7 @@ Load a file **only** when entering its trigger condition. Never preload all refe
 | :--- | :--- |
 | `references/specify/requirement-matrix.md` | Extracting, evaluating, or resolving `R01`–`R12` (Steps 02–04) |
 | `references/specify/interview-rules.md` | Generating user questions or matching user answers (Steps 05–06) |
-| `references/specify/change-management.md` | Handling `/revise`, conflicts, or edits to confirmed/approved state |
+| `references/shared/change-management.md` | Handling `/revise`, conflicts, or edits to confirmed/approved state |
 | `checklists/phase-01-gate.md` | `validate-requirements` fails ambiguously or CLI execution is unavailable |
 | `templates/*` | Both Node.js and Python CLIs are unavailable (manual fallback only) |
 

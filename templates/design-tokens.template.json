@@ -1,0 +1,215 @@
+
+{
+  "schema_version": "1.0.0",
+  "metadata": {
+    "requirements_revision": null,
+    "design_revision": null
+  },
+  "colors": {
+    "primary": null,
+    "secondary": null,
+    "accent": null,
+    "background": null,
+    "surface": null,
+    "text": null,
+    "text_muted": null,
+    "text_on_primary": null,
+    "border": null,
+    "semantic": {
+      "success": null,
+      "warning": null,
+      "error": null,
+      "info": null
+    },
+    "interaction": {
+      "hover": null,
+      "active": null,
+      "focus": null,
+      "disabled": null
+    },
+    "overlays": {
+      "media_scrim": {
+        "color": null,
+        "opacity": null
+      },
+      "text_on_media": null,
+      "fallback_background_ref": null
+    },
+    "contrast_pairs": [
+      {
+        "id": "CP-001",
+        "foreground": "#/colors/text",
+        "background": "#/colors/background",
+        "type": "normal-text",
+        "validation_mode": "computed"
+      },
+      {
+        "id": "CP-002",
+        "foreground": "#/colors/text_muted",
+        "background": "#/colors/background",
+        "type": "normal-text",
+        "validation_mode": "computed"
+      },
+      {
+        "id": "CP-003",
+        "foreground": "#/colors/text",
+        "background": "#/colors/surface",
+        "type": "normal-text",
+        "validation_mode": "computed"
+      },
+      {
+        "id": "CP-004",
+        "foreground": "#/colors/text_on_primary",
+        "background": "#/colors/primary",
+        "type": "normal-text",
+        "validation_mode": "computed"
+      }
+    ]
+  },
+  "typography": {
+    "families": {
+      "heading": {
+        "family": null,
+        "fallbacks": [],
+        "source_ref": null,
+        "license_ref": null,
+        "supported_languages": []
+      },
+      "body": {
+        "family": null,
+        "fallbacks": [],
+        "source_ref": null,
+        "license_ref": null,
+        "supported_languages": []
+      }
+    },
+    "scale": {
+      "display": {
+        "family_ref": "#/typography/families/heading",
+        "size": null,
+        "weight": null,
+        "line_height": null,
+        "letter_spacing": null
+      },
+      "h1": {
+        "family_ref": "#/typography/families/heading",
+        "size": null,
+        "weight": null,
+        "line_height": null,
+        "letter_spacing": null
+      },
+      "h2": {
+        "family_ref": "#/typography/families/heading",
+        "size": null,
+        "weight": null,
+        "line_height": null,
+        "letter_spacing": null
+      },
+      "h3": {
+        "family_ref": "#/typography/families/heading",
+        "size": null,
+        "weight": null,
+        "line_height": null,
+        "letter_spacing": null
+      },
+      "body": {
+        "family_ref": "#/typography/families/body",
+        "size": null,
+        "weight": null,
+        "line_height": null,
+        "letter_spacing": null
+      },
+      "caption": {
+        "family_ref": "#/typography/families/body",
+        "size": null,
+        "weight": null,
+        "line_height": null,
+        "letter_spacing": null
+      },
+      "button": {
+        "family_ref": "#/typography/families/body",
+        "size": null,
+        "weight": null,
+        "line_height": null,
+        "letter_spacing": null
+      }
+    },
+    "responsive_overrides": {}
+  },
+  "layout": {
+    "breakpoints": {
+      "mobile": 0,
+      "tablet": null,
+      "desktop": null
+    },
+    "container": {
+      "max_width": null,
+      "padding_inline": {}
+    },
+    "grid": {
+      "columns": {},
+      "gutter": {}
+    },
+    "spacing": {
+      "xs": null,
+      "sm": null,
+      "md": null,
+      "lg": null,
+      "xl": null,
+      "2xl": null,
+      "3xl": null
+    },
+    "section_spacing": {},
+    "radius": {
+      "none": "0px",
+      "sm": null,
+      "md": null,
+      "lg": null,
+      "full": "9999px"
+    },
+    "shadow": {
+      "none": "none",
+      "sm": null,
+      "md": null,
+      "lg": null
+    },
+    "media": {
+      "aspect_ratios": {},
+      "object_fit": null,
+      "overflow": null
+    },
+    "components": {
+      "button": {
+        "primary": {
+          "background_ref": "#/colors/primary",
+          "text_ref": "#/colors/text_on_primary",
+          "typography_ref": "#/typography/scale/button",
+          "padding_inline_ref": null,
+          "padding_block_ref": null,
+          "radius_ref": null,
+          "min_height": null,
+          "states": {}
+        },
+        "secondary": null
+      },
+      "card": {
+        "background_ref": "#/colors/surface",
+        "padding_ref": null,
+        "radius_ref": null,
+        "shadow_ref": null,
+        "border_ref": null
+      },
+      "navigation": {
+        "background_ref": null,
+        "text_ref": "#/colors/text",
+        "height": null,
+        "gap_ref": null
+      },
+      "focus": {
+        "color_ref": "#/colors/interaction/focus",
+        "width": null,
+        "offset": null
+      }
+    }
+  }
+}

@@ -9,6 +9,7 @@
 ## 2. Interview Budget & Loop Prevention
 
 Enforce counters stored in `interview-state.json` (`interview_round` and `budget`):
+
 - **Round Limits:** `target_rounds = 3`, `max_rounds = 4`, `max_questions_per_round = 3` (prefer 1–2 high-impact questions per round).
 - **Issue Retry Limit:** `max_retries_per_issue = 1` (tracked in `budget.issue_attempts[rid]`). If an item remains unclear after 1 follow-up clarification, apply a permitted reversible fallback (`PROPOSED`, `ASSUMED`, or `DEFERRED` with deadline) or register an `OPEN` blocker if non-assumable (e.g., `R01` core product or hard conflict).
 - **Counter Integrity:** Increment `interview_round` only when issuing a **new** question batch in Step 05. Never increment during routing, `/status`, `/resume`, or when re-presenting unanswered pending questions.
@@ -21,8 +22,8 @@ Prioritize: **1. Open blockers/conflicts → 2. Phase 01 MVR milestones (`R01, R
 - **Delegation:** Offer delegation only on delegable categories (never on `R01` core product identity or explicit hard constraints).
 
 - **Interactive UI First (`ask_question`):** Whenever the harness provides an interactive question tool (`ask_question`), **call `ask_question`** after persisting `pending_questions` instead of printing plain text/code blocks (do not repeat the options in chat). Put the recommended choice first prefixed with `(Recommended)` (plus a `"Delegate to agent (use recommended)"` option when delegable; the UI automatically adds `"Other"` for custom input).
-- **Text Fallback (only if `ask_question` is unavailable or pure `OPEN_TEXT`):** Use clean Markdown bullets — never wrap questions inside ```` ```text ```` code fences:
-  - **Q\<ID\> — \<Decision\> (\<Rxx\>):** `A.` \<Option\> *(Recommended: 1-line rationale)* | `B.` \<Alternative\> | `C.` \<Alternative\> — reply `A/B/C`, custom details, or delegate.
+- **Text Fallback (only if `ask_question` is unavailable or pure `OPEN_TEXT`):** Use clean Markdown bullets — never wrap questions inside ` ```text ` code fences:
+  - **Q\<ID\> — \<Decision\> (\<Rxx\>):** `A.` \<Option\> _(Recommended: 1-line rationale)_ | `B.` \<Alternative\> | `C.` \<Alternative\> — reply `A/B/C`, custom details, or delegate.
 
 ## 4. Answer Matching & Reconciliation (Step 06)
 
