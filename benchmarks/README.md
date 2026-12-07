@@ -1,4 +1,11 @@
-# Phase 01 Token Benchmark Suite
+# Benchmark cinematic homepage
+
+| Phase | Kịch bản test trên Agent Harness |
+| --- | --- |
+| 01 · Specify | [Bốn ca A–D cho requirements](scenarios.md) |
+| 02 · Art Direction | [Bốn ca P2-A–P2-D với prompt từng lượt, điểm xuất phát và tiêu chí đạt](scenarios-phase02.md) |
+
+Để test Phase 02, bắt đầu với P2-A trên một bản sao baseline Phase 01 đã duyệt. Giữ workspace sau khi P2-A đạt để chạy hai ca sửa đổi.
 
 Bộ benchmark dùng để đo lường và theo dõi lượng token tiêu thụ của **Phase 01** (tách biệt hoàn toàn khỏi luồng runtime của skill nên tốn **0 token** khi Agent chạy thật).
 

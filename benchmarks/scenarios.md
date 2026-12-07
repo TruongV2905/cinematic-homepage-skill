@@ -22,3 +22,7 @@ Dùng 4 kịch bản dưới đây để test thật trên Agent Harness và ghi
 
 > **Turn 1 (trên baseline đã `PASSED`):** `/revise Đổi hướng visual từ Dark chiaroscuro sang Bright Swiss editorial minimalism, các phần khác giữ nguyên.`
 > **Turn 2:** `Xác nhận approve revision mới.`
+
+## Phase 02
+
+[Xem prompt từng lượt, baseline và tiêu chí chấm P2-A đến P2-D](scenarios-phase02.md).

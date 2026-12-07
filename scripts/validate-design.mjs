@@ -53,9 +53,10 @@ const BREAKPOINTS = [
   "mobile", "tablet", "desktop"
 ];
 
-const root = path.resolve(
-  process.argv[2] || "docs/homepage"
-);
+const args = process.argv.slice(2);
+const tokensOnly = args.includes("--tokens-only");
+const draftMode = args.includes("--draft");
+const root = path.resolve(args.find(arg => arg !== "--tokens-only" && arg !== "--draft") || "docs/homepage");
 
 const errors = [];
 const warnings = [];
@@ -190,16 +191,22 @@ function contrastRatio(foreground, background) {
   );
 }
 
-function getToken(source, reference) {
+function getToken(source, reference, visited = new Set()) {
   if (!nonEmpty(reference) || !reference.startsWith("#/colors/")) return undefined;
+  if (visited.has(reference)) return undefined;
+  visited.add(reference);
 
-  return reference.slice("#/colors/".length).split("/").reduce(
+  const val = reference.slice("#/colors/".length).split("/").reduce(
     (value, key) =>
       object(value) && Object.hasOwn(value, key)
         ? value[key]
         : undefined,
     source
   );
+  if (typeof val === "string" && val.startsWith("#/colors/")) {
+    return getToken(source, val, visited);
+  }
+  return val;
 }
 
 function validateContrast(colors) {
@@ -719,6 +726,26 @@ function validateStyleframes(previews, sectionIds) {
   }
 }
 
+function canonicalReferences(id, decision) {
+  switch (id) {
+    case "D01": return ["ART-DIRECTION.md#d01-brand-direction"];
+    case "D02": return ["ART-DIRECTION.md#d02-visual-concept"];
+    case "D03": return ["design-tokens.json#/colors"];
+    case "D04": return ["design-tokens.json#/typography"];
+    case "D05": return ["design-tokens.json#/layout"];
+    case "D06": return ["ART-DIRECTION.md#d06-visual-asset-direction"];
+    case "D07": return [
+      decision.artifacts?.desktop || "wireframes/desktop.svg",
+      decision.artifacts?.mobile || "wireframes/mobile.svg"
+    ];
+    case "D08": return [
+      decision.previews?.hero?.path,
+      decision.previews?.key_section?.path,
+      "ART-DIRECTION.md#d08-motion-direction"
+    ];
+  }
+}
+
 function validateDecisions(state) {
   const decisions = state.design_decisions;
 
@@ -735,7 +762,7 @@ function validateDecisions(state) {
       continue;
     }
 
-    if (decision.review_required || decision.validation_stale || decision.pending_section_changes?.length) {
+    if (!draftMode && (decision.review_required || decision.validation_stale || decision.pending_section_changes?.length)) {
       fail("STALE_DECISION", id, "Review affected artifacts and reconcile pending changes");
     }
 
@@ -743,7 +770,10 @@ function validateDecisions(state) {
       fail("INCOMPLETE_DECISION", id, "Expected COMPLETE");
     }
 
-    if (!RESOLVED_STATUSES.has(decision.status)) {
+    const allowedStatuses = draftMode
+      ? new Set([...RESOLVED_STATUSES, "PROPOSED", "ASSUMED"])
+      : RESOLVED_STATUSES;
+    if (!allowedStatuses.has(decision.status)) {
       fail("UNRESOLVED_DECISION", id, decision.status);
     }
 
@@ -763,11 +793,15 @@ function validateDecisions(state) {
       ? decision.value_ref
       : [decision.value_ref];
 
+    const requiredRefs = canonicalReferences(id, decision);
     if (!references.length || !references.every(nonEmpty)) {
       fail("MISSING_VALUE_REFERENCE", id, "Missing canonical reference");
+    } else if (!requiredRefs.every(ref => references.includes(ref))) {
+      fail("INVALID_VALUE_REFERENCE", id, "Expected references to the decision's canonical artifacts");
     } else {
-      for (const reference of references) {
-        readFile(reference.split("#")[0]);
+      // Canonical artifacts are opened by the token, direction, SVG and image checks.
+      for (const ref of references.filter(ref => !requiredRefs.includes(ref))) {
+        readFile(ref.split("#")[0]);
       }
     }
 
@@ -810,7 +844,7 @@ function validateState(state) {
     fail("STALE_REQUIREMENTS", "state", "Expected the current approved and published Phase 01 revision");
   }
 
-  if (state.approval_revision !== state.design_revision) {
+  if (!draftMode && state.approval_revision !== state.design_revision) {
     fail("APPROVAL_REQUIRED", "state", "Current revision not approved");
   }
 
@@ -832,6 +866,16 @@ function validateState(state) {
 }
 
 function main() {
+  if (tokensOnly) {
+    validateTokens(readJSON("design-tokens.json"));
+    console.log(JSON.stringify({
+      status: errors.length ? "FAIL" : "TOKENS_VALIDATED",
+      errors, warnings, failed_contrast_pairs: contrastResults
+    }));
+    process.exitCode = errors.length ? 1 : 0;
+    return;
+  }
+
   const state = readJSON("workflow-state.json");
   readFile("REQUIREMENTS.md");
   const tokens = readJSON("design-tokens.json");
@@ -881,8 +925,13 @@ function main() {
     "Verify approval evidence, Phase 01, visual quality, licenses, deferred deadlines and required content"
   );
 
+  const status = errors.length
+    ? "FAIL"
+    : (draftMode ? "DRAFT_VALIDATED" : "PASS_WITH_REVIEW");
+
   const result = {
-    status: errors.length ? "FAIL" : "PASS_WITH_REVIEW",
+    status,
+    mode: draftMode ? "draft" : "final",
     design_revision: state?.design_revision ?? null,
     summary: {
       errors: errors.length,

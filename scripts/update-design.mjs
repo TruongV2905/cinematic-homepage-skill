@@ -3,6 +3,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SKILL_ROOT = path.resolve(__dirname, "..");
+const TOKENS_TEMPLATE = path.join(SKILL_ROOT, "templates", "design-tokens.template.json");
+const ART_TEMPLATE = path.join(SKILL_ROOT, "templates", "art-direction.template.md");
+const VALIDATOR_SCRIPT = path.join(__dirname, "validate-design.mjs");
 
 // ============================================================
 // 1. Constants
@@ -48,6 +56,17 @@ const SECTION_HEADINGS = {
   D06: "D06 Visual Asset Direction",
   D07: "D07 Wireframe and Composition",
   D08: "D08 Motion Direction"
+};
+
+const DEPENDENCIES = {
+  D01: [],
+  D02: ["D01"],
+  D03: ["D01", "D02"],
+  D04: ["D01", "D02"],
+  D05: ["D02"],
+  D06: ["D02"],
+  D07: ["D04", "D05", "D06"],
+  D08: ["D02", "D03", "D04", "D05", "D06", "D07"]
 };
 
 const SECTION_ID_PATTERN =
@@ -132,7 +151,17 @@ function sha256(content) {
 function parseArgs(args) {
   const options = {
     root: process.cwd(),
+    stateDir: null,
     patch: null,
+    payload: null,
+    payloadStdin: false,
+    init: false,
+    ensureInit: false,
+    force: false,
+    approve: false,
+    markPassed: false,
+    validateDraft: false,
+    validateTokens: false,
     dryRun: false
   };
 
@@ -142,8 +171,48 @@ function parseArgs(args) {
         options.root = args[++i];
         break;
 
+      case "--state-dir":
+        options.stateDir = args[++i];
+        break;
+
       case "--patch":
         options.patch = args[++i];
+        break;
+
+      case "--payload":
+        options.payload = args[++i];
+        break;
+
+      case "--payload-stdin":
+        options.payloadStdin = true;
+        break;
+
+      case "--init":
+        options.init = true;
+        break;
+
+      case "--ensure-init":
+        options.ensureInit = true;
+        break;
+
+      case "--force":
+        options.force = true;
+        break;
+
+      case "--approve":
+        options.approve = true;
+        break;
+
+      case "--mark-passed":
+        options.markPassed = true;
+        break;
+
+      case "--validate-draft":
+        options.validateDraft = true;
+        break;
+
+      case "--validate-tokens":
+        options.validateTokens = true;
         break;
 
       case "--dry-run":
@@ -155,8 +224,13 @@ function parseArgs(args) {
     }
   }
 
-  assert(options.root, "--root requires a value");
-  assert(options.patch, "--patch is required");
+  assert(options.root || options.stateDir, "--root or --state-dir requires a value");
+  if (!options.init && !options.approve && !options.markPassed && !options.validateDraft && !options.validateTokens) {
+    assert(
+      options.patch || options.payload || options.payloadStdin,
+      "Provide --init, --patch, --payload, --payload-stdin, --approve, or --mark-passed"
+    );
+  }
 
   return options;
 }
@@ -351,7 +425,10 @@ function validateDecisionUpdate(id, update) {
     "rationale",
     "delegated_scope",
     "value_ref",
-    "deferred_details"
+    "deferred_details",
+    "artifacts",
+    "previews",
+    "dependency_revisions"
   ]);
 
   for (const key of Object.keys(update)) {
@@ -382,6 +459,204 @@ function validateDecisionUpdate(id, update) {
   }
 }
 
+function defaultValueRef(id, decision) {
+  switch (id) {
+    case "D01": return "ART-DIRECTION.md#d01-brand-direction";
+    case "D02": return "ART-DIRECTION.md#d02-visual-concept";
+    case "D03": return "design-tokens.json#/colors";
+    case "D04": return "design-tokens.json#/typography";
+    case "D05": return "design-tokens.json#/layout";
+    case "D06": return "ART-DIRECTION.md#d06-visual-asset-direction";
+    case "D07": return [
+      decision?.artifacts?.desktop || "wireframes/desktop.svg",
+      decision?.artifacts?.mobile || "wireframes/mobile.svg"
+    ];
+    case "D08": return [
+      decision?.previews?.hero?.path || "styleframes/hero.webp",
+      decision?.previews?.key_section?.path || "styleframes/key-section.webp",
+      "ART-DIRECTION.md#d08-motion-direction"
+    ];
+  }
+}
+
+function deepMergeTokens(tokens, mergeObj, changedSet) {
+  assert(isObject(mergeObj), "tokens_merge must be an object");
+  for (const [group, patch] of Object.entries(mergeObj)) {
+    const owner = TOKEN_OWNERS[group];
+    assert(owner, `Protected token group in tokens_merge: ${group}`);
+    assert(isObject(patch), `tokens_merge.${group} must be an object`);
+    const mergeNode = (target, src) => {
+      for (const [k, v] of Object.entries(src)) {
+        assert(!FORBIDDEN_KEYS.has(k), `Unsafe key: ${k}`);
+        if (isObject(v) && isObject(target[k])) {
+          mergeNode(target[k], v);
+        } else if (!sameValue(target[k], v)) {
+          target[k] = clone(v);
+          changedSet.add(owner);
+        }
+      }
+    };
+    mergeNode(tokens[group], patch);
+  }
+}
+
+function initPhase02(root, stateFile, tokensFile, artFile, force = false) {
+  assert(fs.existsSync(stateFile), `Missing workflow-state.json at ${stateFile}`);
+  const state = readJSON(stateFile);
+  const p1 = state.phases?.["01"];
+  assert(
+    p1?.status === "PASSED" && p1?.revision != null && p1?.revision === p1?.approved_revision && p1?.revision === p1?.published_revision,
+    "Phase 01 must be PASSED with aligned approved/published revision before initializing Phase 02"
+  );
+
+  if (state.phases?.["02"] && state.design_decisions && !force && fs.existsSync(tokensFile) && fs.existsSync(artFile)) {
+    return { status: "ALREADY_INITIALIZED", design_revision: state.design_revision ?? 0, requirements_revision: state.requirements_revision };
+  }
+
+  const reqRev = p1.revision;
+  const ts = new Date().toISOString();
+  state.active_phase = "02";
+  state.requirements_revision = reqRev;
+  state.design_revision = 0;
+  state.approval_revision = null;
+  state.published_revision = null;
+  state.updated_at = ts;
+  state.phases["02"] = {
+    name: "Art Direction",
+    status: "IN_PROGRESS",
+    pending_action: null,
+    requirements_revision: reqRev,
+    design_revision: 0,
+    approval_revision: null,
+    published_revision: null,
+    updated_at: ts
+  };
+  state.phases["03"] ??= { name: "Storyboard & Planning", status: "PENDING" };
+  state.design_interaction = {
+    proposal_round: 0,
+    budget: { target_rounds: 3, max_rounds: 4, max_questions_per_round: 3, max_retries_per_issue: 1, issue_attempts: {} },
+    pending_questions: []
+  };
+  state.design_decisions = {};
+  for (const id of DESIGN_IDS) {
+    state.design_decisions[id] = {
+      status: "MISSING",
+      maturity: "NONE",
+      source: null,
+      revision: 0,
+      depends_on: [...DEPENDENCIES[id]],
+      dependency_revisions: {},
+      value_ref: defaultValueRef(id, null),
+      review_required: false,
+      validation_stale: false
+    };
+  }
+  state.deferred_design_details ??= [];
+  state.blockers ??= [];
+  state.design_change_history ??= [];
+
+  const tokens = readJSON(TOKENS_TEMPLATE);
+  tokens.metadata = { requirements_revision: reqRev, design_revision: 0 };
+
+  let art = fs.readFileSync(ART_TEMPLATE, "utf8");
+  const replacements = {
+    "{{project_name}}": "Homepage Project",
+    "{{phase_status}}": "IN_PROGRESS",
+    "{{requirements_revision}}": String(reqRev),
+    "{{design_revision}}": "0",
+    "{{approval_revision}}": "—",
+    "{{published_revision}}": "—",
+    "{{updated_at}}": ts,
+    "{{visual_reference_rows}}": "| - | None | - | - |",
+    "{{media_direction_rows}}": "| - | None | - | - | - | - |",
+    "{{responsive_exception_rows}}": "| - | None | - | - |",
+    "{{retired_section_rows}}": "| - | None | - |",
+    "{{section_migration_rows}}": "| - | - | - | None |",
+    "{{assumption_rows}}": "| - | None | - | - |",
+    "{{delegated_decision_rows}}": "| - | None | - | - |",
+    "{{deferred_detail_rows}}": "| - | None | - | - | - | - | - |",
+    "{{unresolved_blocker_rows}}": "| - | None | - | - | - |",
+    "{{change_history_rows}}": `| 0 | D01–D08 | INIT | Initialize Phase 02 workspace | system | ${ts} | — |`
+  };
+  for (const [k, v] of Object.entries(replacements)) art = art.replaceAll(k, v);
+  art = art.replace(/\{\{[^{}\n]+\}\}/g, "—");
+
+  fs.mkdirSync(root, { recursive: true });
+  atomicWrite(tokensFile, JSON.stringify(tokens, null, 2) + "\n");
+  atomicWrite(artFile, art);
+  atomicWrite(stateFile, JSON.stringify(state, null, 2) + "\n");
+
+  return {
+    status: "INITIALIZED",
+    requirements_revision: reqRev,
+    design_revision: 0
+  };
+}
+
+function syncArtTables(managed, state, projectName = null) {
+  let out = managed;
+  if (projectName) out = updateMetadataRow(out, "Project", projectName);
+
+  const assumedRows = [];
+  const delegatedRows = [];
+  for (const id of DESIGN_IDS) {
+    const d = state.design_decisions?.[id];
+    if (!d) continue;
+    if (d.status === "ASSUMED") {
+      assumedRows.push(`| ${id} | ${markdownCell(d.rationale || "Provisional default")} | ${markdownCell(d.source || "agent")} | 02–08 |`);
+    }
+    if (d.status === "DELEGATED") {
+      delegatedRows.push(`| ${id} | ${markdownCell(d.delegated_scope || "Delegated design choice")} | ${markdownCell(d.rationale || "Authorized delegation")} | 02–08 |`);
+    }
+  }
+  const replaceTableSection = (md, heading, header, rows, emptyRow) => {
+    const target = `## ${heading}`;
+    if (!md.includes(target)) return md;
+    return replaceSection(md, heading, header + "\n" + (rows.length ? rows.join("\n") : emptyRow));
+  };
+
+  out = replaceTableSection(
+    out, "Assumptions",
+    "| Decision ID | Assumption | Source | Affected Phases |\n| :---------- | :--------- | :----- | :-------------- |",
+    assumedRows, "| - | None | - | - |"
+  );
+  out = replaceTableSection(
+    out, "Delegated Decisions",
+    "| Decision ID | Delegated Scope | Rationale | Affected Phases |\n| :---------- | :-------------- | :-------- | :-------------- |",
+    delegatedRows, "| - | None | - | - |"
+  );
+
+  const defRows = (state.deferred_design_details || []).map(x =>
+    `| ${markdownCell(x.parent_id)} | ${markdownCell(x.detail || x.reason)} | ${markdownCell(x.reason)} | ${markdownCell(x.resolution_deadline)} | ${markdownCell((x.dependencies || []).join(", ") || "—")} | ${markdownCell(x.fallback || "—")} | ${markdownCell((x.affected_phases || []).join(", ") || "—")} |`
+  );
+  out = replaceTableSection(
+    out, "Deferred Details",
+    "| Parent ID | Detail | Reason | Resolution Deadline | Dependencies | Fallback | Affected Phases |\n| :-------- | :----- | :----- | :------------------ | :----------- | :------- | :-------------- |",
+    defRows, "| - | None | - | - | - | - | - |"
+  );
+
+  const blockerRows = (state.blockers || []).filter(b => (b.status ?? "OPEN") === "OPEN").map(b =>
+    `| ${markdownCell(b.blocker_id || "B01")} | ${markdownCell((b.related_ids || [b.decision_id || b.requirement_id]).filter(Boolean).join(", "))} | ${markdownCell(b.description || b.reason)} | ${markdownCell(b.required_resolution || "—")} | ${markdownCell((b.affected_phases || ["02"]).join(", "))} |`
+  );
+  out = replaceTableSection(
+    out, "Unresolved Blockers",
+    "| Blocker ID | Related IDs | Description | Required Resolution | Affected Phases |\n| :--------- | :---------- | :---------- | :------------------ | :-------------- |",
+    blockerRows, "| - | None | - | - | - |"
+  );
+  return out;
+}
+
+function runValidator(root, extraFlags = []) {
+  try {
+    const out = execFileSync(process.execPath, [VALIDATOR_SCRIPT, root, ...extraFlags], { encoding: "utf8" });
+    return { ok: true, result: JSON.parse(out) };
+  } catch (err) {
+    let parsed = null;
+    try { parsed = JSON.parse(err.stdout || "{}"); } catch {}
+    return { ok: false, result: parsed || { status: "ERROR", message: err.message } };
+  }
+}
+
 function updateDecision(state, id, update) {
   validateDecisionUpdate(id, update);
 
@@ -396,6 +671,13 @@ function updateDecision(state, id, update) {
     ...current,
     ...clone(update)
   };
+
+  if (id === "D07" && update.artifacts && !Object.hasOwn(update, "value_ref")) {
+    next.value_ref = defaultValueRef("D07", next);
+  }
+  if (id === "D08" && update.previews && !Object.hasOwn(update, "value_ref")) {
+    next.value_ref = defaultValueRef("D08", next);
+  }
 
   if (next.status === "DELEGATED") {
     assert(
@@ -802,18 +1084,34 @@ function commitFiles(entries, root) {
 function main() {
   const options = parseArgs(process.argv.slice(2));
 
-  const root = path.resolve(options.root, "docs/homepage");
+  const root = options.stateDir
+    ? path.resolve(options.stateDir)
+    : path.resolve(options.root, "docs/homepage");
 
   const stateFile = path.join(root, "workflow-state.json");
   const tokensFile = path.join(root, "design-tokens.json");
   const artFile = path.join(root, "ART-DIRECTION.md");
   const lockFile = path.join(root, ".design-update.lock");
 
-  const patch = readJSON(path.resolve(options.patch));
+  if (options.init) {
+    return initPhase02(root, stateFile, tokensFile, artFile, options.force);
+  }
+
+  let patch = {};
+  if (options.payloadStdin) {
+    patch = JSON.parse(fs.readFileSync(0, "utf8"));
+  } else if (options.payload) {
+    patch = JSON.parse(options.payload);
+  } else if (options.patch) {
+    patch = readJSON(path.resolve(options.patch));
+  }
 
   assertSafeObject(patch);
-
   assert(isObject(patch), "Invalid patch");
+
+  if (options.ensureInit) {
+    initPhase02(root, stateFile, tokensFile, artFile, false);
+  }
 
   const lock = fs.openSync(lockFile, "wx");
 
@@ -821,35 +1119,42 @@ function main() {
     const state = readJSON(stateFile);
     const tokens = readJSON(tokensFile);
     const originalArt = fs.readFileSync(artFile, "utf8");
+    const preStateText = JSON.stringify(state, null, 2) + "\n";
+    const preTokensText = JSON.stringify(tokens, null, 2) + "\n";
 
-    // Revision preconditions
+    assertRevision(state.design_revision, "design_revision");
+    assertRevision(state.requirements_revision, "requirements_revision");
 
-    assertRevision(
-      state.design_revision,
-      "design_revision"
-    );
+    if (patch.sync_requirements) {
+      const p1 = state.phases?.["01"];
+      assert(
+        p1?.status === "PASSED" &&
+        ["revision", "approved_revision", "published_revision"].every(k => p1[k] === p1.revision),
+        "Phase 01 baseline is not ready for sync"
+      );
+      if (Object.hasOwn(patch, "expected_requirements_revision")) {
+        assert(patch.expected_requirements_revision === p1.revision, "Requirements revision conflict");
+      }
+      state.requirements_revision = p1.revision;
+      if (state.phases?.["02"]) state.phases["02"].requirements_revision = p1.revision;
+      tokens.metadata.requirements_revision = p1.revision;
+    } else if (Object.hasOwn(patch, "expected_requirements_revision")) {
+      assert(
+        patch.expected_requirements_revision === state.requirements_revision,
+        "Requirements revision conflict"
+      );
+    }
 
-    assertRevision(
-      state.requirements_revision,
-      "requirements_revision"
-    );
+    if (Object.hasOwn(patch, "expected_design_revision")) {
+      assert(
+        patch.expected_design_revision === state.design_revision,
+        "Design revision conflict"
+      );
+    }
 
     assert(
-      patch.expected_design_revision === state.design_revision,
-      "Design revision conflict"
-    );
-
-    assert(
-      patch.expected_requirements_revision ===
-        state.requirements_revision,
-      "Requirements revision conflict"
-    );
-
-    assert(
-      tokens.metadata?.requirements_revision ===
-        state.requirements_revision &&
-      tokens.metadata?.design_revision ===
-        state.design_revision,
+      tokens.metadata?.requirements_revision === state.requirements_revision &&
+      (tokens.metadata?.design_revision === state.design_revision || patch.sync_requirements),
       "Token artifact revision mismatch"
     );
 
@@ -861,301 +1166,311 @@ function main() {
       "Phase 01 baseline is not ready"
     );
 
-    assert(
-      isObject(state.phases["02"]),
-      "Missing Phase 02 state"
-    );
-
-    assert(
-      isObject(state.design_decisions),
-      "Missing design_decisions"
-    );
-
+    assert(isObject(state.phases["02"]), "Missing Phase 02 state");
+    assert(isObject(state.design_decisions), "Missing design_decisions");
     for (const id of DESIGN_IDS) {
-      assert(
-        isObject(state.design_decisions[id]),
-        `Missing decision: ${id}`
-      );
+      assert(isObject(state.design_decisions[id]), `Missing decision: ${id}`);
     }
 
-    assert(
-      typeof patch.source === "string" && patch.source.trim(),
-      "Patch source is required"
+    const hasDesignMutations = Boolean(
+      (patch.token_operations && patch.token_operations.length) ||
+      (patch.tokens_merge && Object.keys(patch.tokens_merge).length) ||
+      (patch.section_updates && Object.keys(patch.section_updates).length) ||
+      (patch.decision_updates && Object.keys(patch.decision_updates).length) ||
+      (patch.section_changes && patch.section_changes.length)
     );
 
-    assert(
-      typeof patch.reason === "string" && patch.reason.trim(),
-      "Patch reason is required"
-    );
+    const patchSource = (typeof patch.source === "string" && patch.source.trim())
+      ? patch.source.trim()
+      : (options.approve ? "user" : null);
+    const patchReason = (typeof patch.reason === "string" && patch.reason.trim())
+      ? patch.reason.trim()
+      : (options.approve ? "User approval of Phase 02 baseline" : null);
+    const patchChange = (typeof patch.change === "string" && patch.change.trim())
+      ? patch.change.trim()
+      : (options.approve ? "Baseline approved" : null);
 
-    assert(
-      typeof patch.change === "string" && patch.change.trim(),
-      "Patch change summary is required"
-    );
+    if (hasDesignMutations) {
+      assert(patchSource, "Patch source is required");
+      assert(patchReason, "Patch reason is required");
+      assert(patchChange, "Patch change summary is required");
+    }
 
     const changed = new Set();
+    let { managed, custom } = splitCustomNotes(originalArt);
 
-    let { managed, custom } =
-      splitCustomNotes(originalArt);
-
-    // Token operations
+    if (patch.tokens_merge) {
+      deepMergeTokens(tokens, patch.tokens_merge, changed);
+    }
 
     for (const operation of patch.token_operations ?? []) {
       const result = applyTokenOperation(tokens, operation);
-
-      if (result.changed) {
-        changed.add(result.owner);
-      }
+      if (result.changed) changed.add(result.owner);
     }
 
-    // Markdown section operations
-
-    for (const [id, body] of Object.entries(
-      patch.section_updates ?? {}
-    )) {
-      assert(
-        Object.hasOwn(SECTION_HEADINGS, id),
-        `Invalid section update: ${id}`
-      );
-
-      const next = replaceSection(
-        managed,
-        SECTION_HEADINGS[id],
-        body
-      );
-
+    for (const [id, body] of Object.entries(patch.section_updates ?? {})) {
+      assert(Object.hasOwn(SECTION_HEADINGS, id), `Invalid section update: ${id}`);
+      const next = replaceSection(managed, SECTION_HEADINGS[id], body);
       if (next !== managed) {
         managed = next;
         changed.add(id);
       }
     }
 
-    // Decision metadata updates
-
-    for (const [id, update] of Object.entries(
-      patch.decision_updates ?? {}
-    )) {
-      if (updateDecision(state, id, update)) {
-        changed.add(id);
-      }
+    for (const [id, update] of Object.entries(patch.decision_updates ?? {})) {
+      if (updateDecision(state, id, update)) changed.add(id);
     }
-
-    // Section changes are review requests.
-    // Wireframe generation belongs to the Agent.
 
     const sectionChanges = patch.section_changes ?? [];
-
     validateSectionChanges(sectionChanges);
+    if (sectionChanges.length) changed.add("D07");
 
-    if (sectionChanges.length) {
-      changed.add("D07");
+    // Non-revision state metadata (interview budget, deferred details, blockers, phase_status)
+    let metaChanged = false;
+    if (patch.increment_round) {
+      state.design_interaction ??= { proposal_round: 0, pending_questions: [] };
+      state.design_interaction.proposal_round = Number(state.design_interaction.proposal_round || 0) + 1;
+      metaChanged = true;
     }
-
-    // No-op detection
-
-    if (!changed.size) {
-      return {
-        status: "NO_CHANGE",
-        design_revision: state.design_revision
-      };
+    if (Object.hasOwn(patch, "pending_questions")) {
+      state.design_interaction ??= { proposal_round: 0, pending_questions: [] };
+      state.design_interaction.pending_questions = patch.pending_questions;
+      metaChanged = true;
+    } else if (Array.isArray(patch.remove_question_ids)) {
+      const rm = new Set(patch.remove_question_ids);
+      state.design_interaction ??= { proposal_round: 0, pending_questions: [] };
+      state.design_interaction.pending_questions = (state.design_interaction.pending_questions || [])
+        .filter(q => !rm.has(q.question_id));
+      metaChanged = true;
     }
-
-    // Resolve actual downstream impact supplied by Agent.
-
-    assert(
-      Array.isArray(patch.affected_phases),
-      "affected_phases must be explicitly supplied"
-    );
-
-    const affectedPhases = unique(
-      patch.affected_phases
-    ).sort();
-
-    const changedIds = [...changed].sort();
-
-    const affectedIds = collectAffectedDecisions(
-      state,
-      changedIds
-    );
-
-    // Reject newly introduced dangling references.
-    // Existing draft issues may remain for later resolution.
-
-    const previousIssues = inspectReferences(
-      readJSON(tokensFile)
-    );
-
-    const nextIssues = inspectReferences(tokens);
-
-    const existingIssueKeys = new Set(
-      previousIssues.map(issue => JSON.stringify(issue))
-    );
-
-    const newIssues = nextIssues.filter(issue =>
-      !existingIssueKeys.has(JSON.stringify(issue))
-    );
-
-    assert(
-      newIssues.length === 0,
-      `New invalid token references: ${JSON.stringify(newIssues)}`
-    );
-
-    const oldRevision = state.design_revision;
-
-    const newRevision = synchronizeState(
-      state,
-      changedIds,
-      affectedIds,
-      affectedPhases
-    );
-
-    tokens.metadata.requirements_revision =
-      state.requirements_revision;
-
-    tokens.metadata.design_revision = newRevision;
+    if (Object.hasOwn(patch, "deferred_design_details")) {
+      state.deferred_design_details = patch.deferred_design_details;
+      metaChanged = true;
+    }
+    if (Object.hasOwn(patch, "blockers")) {
+      state.blockers = patch.blockers;
+      metaChanged = true;
+    }
 
     const timestamp = new Date().toISOString();
+    let oldRevision = state.design_revision;
+    let newRevision = state.design_revision;
+    let changedIds = [];
+    let affectedIds = [];
+    let affectedPhases = [];
 
+    if (changed.size > 0) {
+      if (options.patch) {
+        assert(Array.isArray(patch.affected_phases), "affected_phases must be explicitly supplied");
+      }
+      affectedPhases = unique(patch.affected_phases ?? []).sort();
+      changedIds = [...changed].sort();
+      affectedIds = collectAffectedDecisions(state, changedIds);
+
+      const previousIssues = inspectReferences(readJSON(tokensFile));
+      const nextIssues = inspectReferences(tokens);
+      const existingIssueKeys = new Set(previousIssues.map(issue => JSON.stringify(issue)));
+      const newIssues = nextIssues.filter(issue => !existingIssueKeys.has(JSON.stringify(issue)));
+      assert(newIssues.length === 0, `New invalid token references: ${JSON.stringify(newIssues)}`);
+
+      newRevision = synchronizeState(state, changedIds, affectedIds, affectedPhases);
+      tokens.metadata.requirements_revision = state.requirements_revision;
+      tokens.metadata.design_revision = newRevision;
+      state.updated_at = timestamp;
+
+      // Sync dependency_revisions on initial revision (0 -> 1) or for decisions explicitly updated in this patch
+      for (const id of DESIGN_IDS) {
+        const dec = state.design_decisions[id];
+        const explicitlyUpdated = Object.hasOwn(patch.decision_updates ?? {}, id) && !Object.hasOwn(patch.decision_updates[id], "dependency_revisions");
+        if (oldRevision === 0 || explicitlyUpdated) {
+          dec.dependency_revisions = {};
+          for (const dep of dec.depends_on || []) {
+            dec.dependency_revisions[dep] = state.design_decisions[dep].revision;
+          }
+          if (oldRevision === 0 && dec.maturity === "COMPLETE") {
+            dec.validation_stale = false;
+            dec.review_required = false;
+          }
+        }
+      }
+
+      if (Array.isArray(state.design_interaction?.pending_questions)) {
+        state.design_interaction.pending_questions =
+          state.design_interaction.pending_questions.filter(question => {
+            const ids = question.design_ids ?? (question.design_id ? [question.design_id] : []);
+            return !ids.some(id => affectedIds.includes(id));
+          });
+      }
+
+      if (sectionChanges.length) {
+        const d07 = state.design_decisions.D07;
+        d07.pending_section_changes = [
+          ...(d07.pending_section_changes ?? []),
+          ...sectionChanges.map(change => ({ ...clone(change), revision: newRevision }))
+        ];
+      }
+
+      const historyEntry = {
+        revision: newRevision,
+        decision_ids: changedIds,
+        change: patchChange,
+        reason: patchReason,
+        source: patchSource,
+        timestamp,
+        affected_phases: affectedPhases
+      };
+      state.design_change_history ??= [];
+      state.design_change_history.push(historyEntry);
+      managed = appendChangeHistory(managed, historyEntry);
+    } else if (!metaChanged && !options.approve && !options.markPassed && !options.validateDraft && !options.validateTokens && !patch.sync_requirements) {
+      return { status: "NO_CHANGE", design_revision: state.design_revision };
+    }
+
+    if (Object.hasOwn(patch, "pending_action")) {
+      state.phases["02"].pending_action = patch.pending_action;
+    }
+    if (Object.hasOwn(patch, "phase_status")) {
+      state.phases["02"].status = patch.phase_status;
+    }
+
+    if (options.approve) {
+      assert(state.design_revision >= 1, "Cannot approve design_revision 0; supply design updates first");
+      const promoted = [];
+      for (const id of DESIGN_IDS) {
+        const dec = state.design_decisions[id];
+        if (dec.status === "PROPOSED") {
+          dec.status = "CONFIRMED";
+          dec.source = "user";
+          promoted.push(id);
+        }
+        dec.validation_stale = false;
+        dec.review_required = false;
+        dec.pending_section_changes = [];
+        dec.dependency_revisions = {};
+        for (const dep of dec.depends_on || []) {
+          dec.dependency_revisions[dep] = state.design_decisions[dep].revision;
+        }
+      }
+      state.approval_revision = state.design_revision;
+      state.phases["02"].approval_revision = state.design_revision;
+      state.phases["02"].pending_action = null;
+      if (options.markPassed) {
+        state.published_revision = state.design_revision;
+        state.phases["02"].published_revision = state.design_revision;
+        state.phases["02"].status = "PASSED";
+        state.next_available_phase = "03";
+      } else if (!Object.hasOwn(patch, "phase_status")) {
+        state.phases["02"].status = "IN_PROGRESS";
+      }
+      const approvalEntry = {
+        revision: state.design_revision,
+        decision_ids: promoted.length ? promoted : DESIGN_IDS,
+        change: "APPROVAL",
+        reason: patchReason || "Baseline approved",
+        source: "user",
+        timestamp,
+        affected_phases: []
+      };
+      state.design_change_history ??= [];
+      state.design_change_history.push(approvalEntry);
+      managed = appendChangeHistory(managed, approvalEntry);
+    }
+
+    state.phases["02"].requirements_revision = state.requirements_revision;
+    state.phases["02"].design_revision = state.design_revision;
+    state.phases["02"].updated_at = timestamp;
     state.updated_at = timestamp;
 
-    // Pending questions may no longer match changed decisions.
-
-    if (
-      Array.isArray(state.design_interaction?.pending_questions)
-    ) {
-      state.design_interaction.pending_questions =
-        state.design_interaction.pending_questions.filter(
-          question => {
-            const ids = question.design_ids ??
-              (question.design_id ? [question.design_id] : []);
-
-            return !ids.some(id => affectedIds.includes(id));
-          }
-        );
+    if (changed.size > 0 || metaChanged || options.approve || patch.project_name) {
+      managed = syncArtTables(managed, state, patch.project_name || null);
     }
-
-    // Store pending layout changes without modifying SVGs.
-
-    if (sectionChanges.length) {
-      const d07 = state.design_decisions.D07;
-
-      d07.pending_section_changes = [
-        ...(d07.pending_section_changes ?? []),
-        ...sectionChanges.map(change => ({
-          ...clone(change),
-          revision: newRevision
-        }))
-      ];
-    }
-
-    // Canonical history entry.
-
-    const historyEntry = {
-      revision: newRevision,
-      decision_ids: changedIds,
-      change: patch.change,
-      reason: patch.reason,
-      source: patch.source,
-      timestamp,
-      affected_phases: affectedPhases
-    };
-
-    state.design_change_history ??= [];
-    state.design_change_history.push(historyEntry);
-
-    // Synchronize document metadata.
-
-    managed = updateMetadataRow(
-      managed, "Status", "NEEDS_REVIEW"
-    );
-
-    managed = updateMetadataRow(
-      managed,
-      "Requirements Revision",
-      state.requirements_revision
-    );
-
-    managed = updateMetadataRow(
-      managed,
-      "Design Revision",
-      newRevision
-    );
-
-    managed = updateMetadataRow(
-      managed,
-      "Approval Revision",
-      state.approval_revision
-    );
-
-    managed = updateMetadataRow(
-      managed,
-      "Published Revision",
-      state.published_revision
-    );
-
-    managed = updateMetadataRow(
-      managed,
-      "Last Updated",
-      timestamp
-    );
-
-    managed = appendChangeHistory(
-      managed,
-      historyEntry
-    );
+    managed = updateMetadataRow(managed, "Status", state.phases["02"].status);
+    managed = updateMetadataRow(managed, "Requirements Revision", state.requirements_revision);
+    managed = updateMetadataRow(managed, "Design Revision", state.design_revision);
+    managed = updateMetadataRow(managed, "Approval Revision", state.approval_revision ?? "—");
+    managed = updateMetadataRow(managed, "Published Revision", state.published_revision ?? "—");
+    managed = updateMetadataRow(managed, "Last Updated", timestamp);
 
     const nextArt = managed + custom;
-
-    assert(
-      sha256(splitCustomNotes(nextArt).custom) ===
-        sha256(custom),
-      "CUSTOM_NOTES integrity failure"
-    );
+    assert(sha256(splitCustomNotes(nextArt).custom) === sha256(custom), "CUSTOM_NOTES integrity failure");
 
     const result = {
-      status: options.dryRun
-        ? "DRY_RUN"
-        : "SUCCESS",
-
+      status: options.dryRun ? "DRY_RUN" : "SUCCESS",
       previous_revision: oldRevision,
-      design_revision: newRevision,
+      design_revision: state.design_revision,
+      requirements_revision: state.requirements_revision,
+      approval_revision: state.approval_revision,
+      published_revision: state.published_revision,
+      phase_status: state.phases["02"].status,
+      pending_action: state.phases["02"].pending_action ?? null,
       changed_decisions: changedIds,
       review_required: affectedIds,
       affected_phases: affectedPhases,
-
       pending_section_changes: sectionChanges.length,
-
-      approval_invalidated: true,
+      approval_invalidated: changed.size > 0 && !options.approve,
       published_revision_preserved: state.published_revision,
-
-      validation_required: true,
-      next_action: "REVIEW_AND_VALIDATE"
+      validation_required: !options.markPassed,
+      next_action: options.markPassed ? "PHASE_03_READY" : "REVIEW_AND_VALIDATE"
     };
 
-    if (options.dryRun) {
-      return result;
-    }
+    if (options.dryRun) return result;
 
     commitFiles([
-      {
-        file: tokensFile,
-        content: JSON.stringify(tokens, null, 2) + "\n"
-      },
-      {
-        file: artFile,
-        content: nextArt
-      },
-      {
-        file: stateFile,
-        content: JSON.stringify(state, null, 2) + "\n"
-      }
+      { file: tokensFile, content: JSON.stringify(tokens, null, 2) + "\n" },
+      { file: artFile, content: nextArt },
+      { file: stateFile, content: JSON.stringify(state, null, 2) + "\n" }
     ], root);
 
-    return result;
+    if (options.validateTokens) {
+      const val = runValidator(root, ["--tokens-only"]);
+      result.validation = val.result;
+      if (!val.ok) {
+        commitFiles([
+          { file: tokensFile, content: preTokensText },
+          { file: artFile, content: originalArt },
+          { file: stateFile, content: preStateText }
+        ], root);
+        const err = new Error(`Token validation failed (rolled back): ${JSON.stringify(val.result.errors)}`);
+        err.validation = val.result;
+        throw err;
+      }
+    }
 
+    if (options.validateDraft) {
+      const val = runValidator(root, ["--draft"]);
+      result.validation = val.result;
+      if (!val.ok) {
+        commitFiles([
+          { file: tokensFile, content: preTokensText },
+          { file: artFile, content: originalArt },
+          { file: stateFile, content: preStateText }
+        ], root);
+        const err = new Error(`Draft validation failed (rolled back): ${JSON.stringify(val.result.errors)}`);
+        err.validation = val.result;
+        throw err;
+      }
+    }
+
+    if (options.markPassed) {
+      const val = runValidator(root, []);
+      result.validation = val.result;
+      if (!val.ok) {
+        commitFiles([
+          { file: tokensFile, content: preTokensText },
+          { file: artFile, content: originalArt },
+          { file: stateFile, content: preStateText }
+        ], root);
+        const err = new Error(`Final Gate B failed: ${JSON.stringify(val.result.errors)}`);
+        err.validation = val.result;
+        throw err;
+      }
+      result.next_available_phase = "03";
+    }
+
+    return result;
   } finally {
     fs.closeSync(lock);
-    fs.unlinkSync(lockFile);
+    if (fs.existsSync(lockFile)) fs.unlinkSync(lockFile);
   }
 }
 

@@ -1,43 +1,16 @@
 # Phase 02 — Quality Gate
 
+Authoritative checklist enforced by `scripts/validate-design.mjs` (and `--approve --mark-passed` in `scripts/update-design.mjs`). Load manually only when CLI validation fails ambiguously or manual visual verification is performed.
+
 ## 1. Entry & Revision Integrity
+- [ ] `phases["01"].status == "PASSED"` and `requirements_revision` equals Phase 01's `revision`, `approved_revision`, and `published_revision`.
+- [ ] `design-tokens.json#/metadata` and `dependency_revisions` match `workflow-state.json` revisions.
+- [ ] `approval_revision === design_revision` and `published_revision === design_revision` before `PASSED`.
 
-- [ ] Phase 01 is `PASSED` with a valid approved requirements baseline.
-- [ ] Phase 02 references the current requirements revision.
-- [ ] Current design artifacts match their recorded dependency revisions.
-- [ ] Explicit user approval references the current design revision.
-
-## 2. Decision Readiness
-
-- [ ] All `D01–D08` satisfy `COMPLETE` maturity and their matrix completion criteria.
-- [ ] Required decisions are resolved with valid values and canonical references.
-- [ ] Delegated decisions are materialized within valid `delegated_scope`.
-- [ ] Zero `OPEN` blockers or unresolved `AMBIGUOUS` / `CONFLICTING` decisions.
-- [ ] No required parent D-ID remains `DEFERRED`.
-- [ ] Deferred details have valid deadlines, dependencies, and applicable fallbacks; none block Phase 03.
-- [ ] Confirmed hard constraints remain satisfied.
-
-## 3. Artifacts & Visual Quality
-
-- [ ] Required canonical artifacts exist and use permitted formats.
-- [ ] Design tokens are complete; required computable contrast pairs pass.
-- [ ] Desktop/mobile wireframes preserve required content, section identity, hierarchy, CTA, and responsive intent.
-- [ ] Hero and key-section styleframes reference distinct valid sections and reflect resolved design decisions.
-- [ ] Motion direction and reduced-motion/media fallbacks are documented.
-- [ ] Placeholder content and capability assumptions are explicitly identified.
-- [ ] Required visual inspections are completed without unresolved blocking defects.
-
-## 4. Deterministic Validation
-
-- [ ] `scripts/validate-design.mjs` executed successfully for the current revision.
-- [ ] Zero deterministic validation errors.
-- [ ] Required checks unsupported by the script have equivalent verified evidence.
-- [ ] No unexecuted mandatory check is marked as passed.
-
-## 5. Gate Result
-
-Set `PASSED` only when all mandatory checks are satisfied. Publish the approved revision and synchronize workflow state.
-
-Otherwise persist unresolved checks, blockers, and the next action; use `WAITING_USER`, `BLOCKED`, or `NEEDS_REVIEW` as appropriate.
-
-Do not unlock Phase 03 before Phase 02 passes this gate.
+## 2. Decision & Artifact Readiness
+- [ ] All `D01–D08` have `maturity: "COMPLETE"`, `status` in `{CLEAR, CONFIRMED, DELEGATED}`, zero `validation_stale`/`review_required`/`pending_section_changes`, zero `OPEN` blockers, and valid `delegated_scope` / `deferred_design_details` (`blocks_phase_03: false`).
+- [ ] `ART-DIRECTION.md` has zero `{{...}}` placeholders and preserves `<!-- CUSTOM_NOTES -->`.
+- [ ] `design-tokens.json` passes `validate-design.mjs --tokens-only` (all required colors, computed contrast pairs, font metadata/licenses/languages, numeric type scale, breakpoints, grid, spacing, `section_spacing.{mobile,desktop}`, `media.overflow`).
+- [ ] `wireframes/desktop.svg` and `mobile.svg` have valid dimensions/viewBox, safe self-contained SVG, valid unique `SEC-` IDs, CTA visibility, and consistent cross-viewport inventory (with documented `responsive_exceptions` if any).
+- [ ] `styleframes/hero.*` and `key-section.*` reference two **distinct** active sections, match decoded image format & dimensions, label placeholders accurately, and document `prefers-reduced-motion` / media-unavailable fallbacks in `ART-DIRECTION.md#d08-motion-direction`.
+- [ ] Visual inspection completed on rendered wireframes and decoded styleframes; `validate-design.mjs` returns `PASS_WITH_REVIEW` with 0 errors before setting `PASSED` and unlocking Phase `03`.
