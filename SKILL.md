@@ -33,7 +33,7 @@ Transform user requirements into a production-ready cinematic homepage through a
 When triggered by `/specify`, `/resume`, `/revise`, or a new homepage request:
 
 1. Resolve the project workspace (never store project artifacts inside this skill directory).
-2. Read `workflows/phase-01-specify.md` and follow its selective resource table and CLI reference.
+2. Read `workflows/phase-01-specify.md` (read `docs/homepage/interview-state.json` in parallel only on `/resume`, `/revise`, or if `docs/homepage/` already exists; inspect `package.json` only if tech stack `R10` is relevant), then follow its selective loading table and CLI reference.
 3. Execute until Phase 01 reaches a `WAITING_USER`, `BLOCKED`, or `PASSED` termination point.
 
 Project artifacts live exclusively under `docs/homepage/`:

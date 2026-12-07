@@ -142,30 +142,62 @@ def sync_workflow_state(workflow_path: Path, state: dict, next_phase: str | None
     save_json(workflow_path, wf)
 
 
-def check_mvr_ready(state: dict) -> bool:
+def get_mvr_errors(state: dict) -> list[str]:
+    errors: list[str] = []
     reqs = state.get("requirements", {})
     for rid, r in reqs.items():
         if r.get("status") in {"AMBIGUOUS", "CONFLICTING"}:
-            return False
+            errors.append(f"{rid}: unresolved status '{r.get('status')}'")
         if r.get("status") == "DELEGATED" and not is_non_empty(r.get("delegated_scope")):
-            return False
-        if r.get("status") == "DEFERRED":
-            if not is_non_empty((r.get("deferred") or {}).get("resolution_deadline")):
-                return False
+            errors.append(f"{rid}: DELEGATED requires delegated_scope")
+        if r.get("status") == "DEFERRED" and not is_non_empty((r.get("deferred") or {}).get("resolution_deadline")):
+            errors.append(f"{rid}: DEFERRED requires deferred.resolution_deadline")
     for rid, rule in MVR_RULES.items():
         r = reqs.get(rid, {})
         if r.get("status") not in rule["statuses"]:
-            return False
+            errors.append(f"{rid}: status '{r.get('status')}' fails MVR")
         if r.get("maturity") not in rule["maturities"]:
-            return False
+            errors.append(f"{rid}: maturity '{r.get('maturity')}' fails MVR")
         if not is_non_empty(r.get("value")):
-            return False
-    if any(b.get("status", "OPEN") == "OPEN" for b in state.get("blockers", [])):
-        return False
-    for item in state.get("deferred_decisions", []):
+            errors.append(f"{rid}: value empty")
+    open_blockers = [b for b in state.get("blockers", []) if b.get("status", "OPEN") == "OPEN"]
+    if open_blockers:
+        errors.append(f"Open blockers: {[b.get('blocker_id') or b.get('requirement_id') for b in open_blockers]}")
+    for idx, item in enumerate(state.get("deferred_decisions", [])):
         if not is_non_empty(item.get("resolution_deadline")):
-            return False
-    return True
+            errors.append(f"deferred_decisions[{idx}] missing resolution_deadline")
+    return errors
+
+
+def check_mvr_ready(state: dict) -> bool:
+    return len(get_mvr_errors(state)) == 0
+
+
+def get_gate_b_errors(state_dir: Path, state: dict) -> list[str]:
+    errors = get_mvr_errors(state)
+    if state.get("pending_questions"):
+        errors.append(f"Pending questions: {len(state['pending_questions'])}")
+    proposed = [rid for rid, r in state.get("requirements", {}).items() if r.get("status") == "PROPOSED"]
+    if proposed:
+        errors.append(f"Unconfirmed PROPOSED: {', '.join(proposed)}")
+    rev = state.get("revision")
+    review = state.get("review", {})
+    if review.get("status") != "APPROVED":
+        errors.append(f"review.status is '{review.get('status')}', expected 'APPROVED'")
+    if review.get("approved_revision") is None or review.get("approved_revision") != rev:
+        errors.append(f"approved_revision ({review.get('approved_revision')}) != revision ({rev})")
+    if state.get("published_revision") is None or state.get("published_revision") != rev:
+        errors.append(f"published_revision ({state.get('published_revision')}) != revision ({rev})")
+    doc_path = state_dir / "REQUIREMENTS.md"
+    if not doc_path.exists():
+        errors.append("Missing REQUIREMENTS.md")
+    else:
+        txt = doc_path.read_text(encoding="utf-8")
+        if "MVR_BASELINE" not in txt:
+            errors.append("REQUIREMENTS.md missing MVR_BASELINE")
+        if f"**Revision:** {rev}" not in txt:
+            errors.append(f"REQUIREMENTS.md revision header != {rev}")
+    return errors
 
 
 def fmt_val(val, fallback: str = "_Not yet specified_") -> str:
@@ -312,14 +344,44 @@ def render_requirements_doc(state_dir: Path, state: dict) -> str:
             + "\n".join(b_rows)
         )
 
-    # Section 9: Compact Change History (last 15 entries to keep markdown lean)
-    history_entries = read_history(state_dir, state)
+    # Section 9: Compact Change History (group same-batch rows, last 15 batches)
+    grouped_hist: list[dict] = []
+    for h in read_history(state_dir, state):
+        h_rev = h.get("revision", rev)
+        h_type = h.get("change_type", "UPDATE")
+        h_reason = h.get("reason") or "Requirement update"
+        if (
+            grouped_hist
+            and grouped_hist[-1]["revision"] == h_rev
+            and grouped_hist[-1]["change_type"] == h_type
+            and grouped_hist[-1]["reason"] == h_reason
+        ):
+            g = grouped_hist[-1]
+            for rid in h.get("requirement_ids", []):
+                if rid not in g["rids"]:
+                    g["rids"].append(rid)
+            src = h.get("source")
+            if src and src not in g["sources"]:
+                g["sources"].append(src)
+            if h.get("timestamp"):
+                g["timestamp"] = h["timestamp"]
+        else:
+            grouped_hist.append(
+                {
+                    "revision": h_rev,
+                    "change_type": h_type,
+                    "reason": h_reason,
+                    "rids": list(h.get("requirement_ids", [])),
+                    "sources": [h["source"]] if h.get("source") else [],
+                    "timestamp": h.get("timestamp", ts),
+                }
+            )
     hist_rows = []
-    for h in history_entries[-15:]:
-        rids = ", ".join(h.get("requirement_ids", []))
-        summary = h.get("reason") or f"Updated {rids}"
+    for g in grouped_hist[-15:]:
+        rids = ", ".join(g["rids"]) or "-"
+        srcs = ", ".join(g["sources"]) or "-"
         hist_rows.append(
-            f"| {h.get('revision', rev)} | `{h.get('change_type', 'UPDATE')}` | {rids or '-'} | {fmt_cell(summary)} | {fmt_cell(h.get('source') or '-')} | {h.get('timestamp', ts)} |"
+            f"| {g['revision']} | `{g['change_type']}` | {rids} | {fmt_cell(g['reason'])} | {fmt_cell(srcs)} | {g['timestamp']} |"
         )
     hist_table = (
         "| Revision | Change Type | Affected IDs | Summary | Source | Timestamp |\n"
@@ -428,13 +490,20 @@ def apply_update(
     payload: dict | None = None,
     approve: bool = False,
     render_doc: bool = False,
+    ensure_init: bool = False,
+    auto_review_mvr: bool = False,
+    mark_passed: bool = False,
+    template_path: Path = DEFAULT_TEMPLATE,
 ) -> dict:
     payload = payload or {}
     interview_path = state_dir / "interview-state.json"
     workflow_path = state_dir / "workflow-state.json"
 
     if not interview_path.exists():
-        raise FileNotFoundError(f"State file not found: {interview_path.as_posix()}")
+        if ensure_init:
+            init_state(template_path, state_dir, force=False)
+        else:
+            raise FileNotFoundError(f"State file not found: {interview_path.as_posix()}")
 
     state = load_json(interview_path)
     ts = now_iso()
@@ -597,12 +666,37 @@ def apply_update(
     state.setdefault("timestamps", {})["updated_at"] = ts
     append_history(state_dir, history_to_append)
 
+    mvr_errors: list[str] | None = None
+    if auto_review_mvr:
+        mvr_errors = get_mvr_errors(state)
+        if (
+            len(mvr_errors) == 0
+            and not state.get("pending_questions")
+            and state.get("review", {}).get("status") != "APPROVED"
+            and not do_approve
+        ):
+            review = state.setdefault("review", {})
+            review["status"] = "PENDING_APPROVAL"
+            review["reviewed_revision"] = state["revision"]
+            state["pending_action"] = "REVIEW_REQUIREMENTS"
+            state["phase_status"] = "WAITING_USER"
+
     doc_status = None
     if do_render:
         doc_status = render_requirements_doc(state_dir, state)
 
+    gate_errors: list[str] | None = None
+    if mark_passed:
+        gate_errors = get_gate_b_errors(state_dir, state)
+        if len(gate_errors) == 0:
+            state["phase_status"] = "PASSED"
+            state["pending_action"] = None
+
     save_json(interview_path, state)
     sync_workflow_state(workflow_path, state, next_phase=payload.get("next_available_phase"))
+
+    if mark_passed and gate_errors:
+        raise RuntimeError(f"Final Gate B failed: {'; '.join(gate_errors)}")
 
     res = {
         "ok": True,
@@ -617,6 +711,13 @@ def apply_update(
     }
     if doc_status:
         res["document_status"] = doc_status
+    if auto_review_mvr and mvr_errors is not None:
+        res["mvr_ready"] = len(mvr_errors) == 0
+        if mvr_errors:
+            res["mvr_errors"] = mvr_errors
+    if mark_passed:
+        res["gate_b_valid"] = True
+        res["next_available_phase"] = "02"
     return res
 
 
@@ -624,12 +725,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Initialize, update, approve, or render Phase 01 requirements.")
     parser.add_argument("--state-dir", type=Path, default=Path("docs/homepage"))
     parser.add_argument("--init", action="store_true", help="Initialize state files from template")
+    parser.add_argument("--ensure-init", action="store_true", help="Auto-init state if absent before applying delta")
     parser.add_argument("--template", type=Path, default=DEFAULT_TEMPLATE)
     parser.add_argument("--force", action="store_true", help="Overwrite existing state on --init")
     parser.add_argument("--payload", type=str, help="JSON string with delta updates")
     parser.add_argument("--payload-file", type=Path, help="Path to JSON file with delta updates")
+    parser.add_argument("--payload-stdin", action="store_true", help="Read JSON delta payload from stdin")
     parser.add_argument("--approve", action="store_true", help="Approve current revision and confirm proposals")
-    parser.add_argument("--render-doc", action="store_true", help=" deterministically render REQUIREMENTS.md")
+    parser.add_argument("--render-doc", action="store_true", help="Deterministically render REQUIREMENTS.md")
+    parser.add_argument("--auto-review-mvr", action="store_true", help="Check MVR and transition to PENDING_APPROVAL if ready")
+    parser.add_argument("--mark-passed", action="store_true", help="Run Gate B and mark Phase 01 PASSED atomically")
     args = parser.parse_args()
 
     try:
@@ -639,15 +744,21 @@ def main() -> None:
             payload = None
             if args.payload_file:
                 payload = load_json(args.payload_file)
+            elif args.payload_stdin:
+                payload = json.loads(sys.stdin.read())
             elif args.payload:
                 payload = json.loads(args.payload)
-            elif not (args.approve or args.render_doc):
-                raise ValueError("Provide --init, --payload, --payload-file, --approve, or --render-doc.")
+            elif not (args.approve or args.render_doc or args.mark_passed):
+                raise ValueError("Provide --init, --payload, --payload-file, --payload-stdin, --approve, --render-doc, or --mark-passed.")
             result = apply_update(
                 args.state_dir,
                 payload=payload,
                 approve=args.approve,
                 render_doc=args.render_doc,
+                ensure_init=args.ensure_init,
+                auto_review_mvr=args.auto_review_mvr,
+                mark_passed=args.mark_passed,
+                template_path=args.template,
             )
 
         print(json.dumps(result, ensure_ascii=False))

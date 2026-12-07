@@ -1,0 +1,100 @@
+{
+  "generated_at": "2026-12-07T09:14:50.508Z",
+  "skill_files": [
+    {
+      "file": "SKILL.md",
+      "bytes": 3438,
+      "lines": 52,
+      "est_tokens": 899
+    },
+    {
+      "file": "workflows/phase-01-specify.md",
+      "bytes": 11957,
+      "lines": 128,
+      "est_tokens": 3125
+    },
+    {
+      "file": "references/specify/requirement-matrix.md",
+      "bytes": 7951,
+      "lines": 84,
+      "est_tokens": 2072
+    },
+    {
+      "file": "references/specify/interview-rules.md",
+      "bytes": 3648,
+      "lines": 33,
+      "est_tokens": 954
+    },
+    {
+      "file": "references/specify/change-management.md",
+      "bytes": 4026,
+      "lines": 60,
+      "est_tokens": 1055
+    },
+    {
+      "file": "checklists/phase-01-gate.md",
+      "bytes": 2916,
+      "lines": 30,
+      "est_tokens": 767
+    },
+    {
+      "file": "templates/interview-state.template.json",
+      "bytes": 1675,
+      "lines": 44,
+      "est_tokens": 441
+    },
+    {
+      "file": "templates/requirements.template.md",
+      "bytes": 3010,
+      "lines": 58,
+      "est_tokens": 786
+    }
+  ],
+  "total_skill_docs_tokens": 10099,
+  "scenarios": [
+    {
+      "scenario": "A: Rich 1-Turn MVR",
+      "turns": 2,
+      "cli_calls": 2,
+      "cli_ms": 153,
+      "skill_files_loaded": 3,
+      "skill_input_tokens": 6096,
+      "state_read_tokens": 722,
+      "output_tokens_saved_by_render_doc": 1906,
+      "final_revision": 1
+    },
+    {
+      "scenario": "B: 3-Round Interview",
+      "turns": 4,
+      "cli_calls": 7,
+      "cli_ms": 464,
+      "skill_files_loaded": 4,
+      "skill_input_tokens": 7050,
+      "state_read_tokens": 1985,
+      "output_tokens_saved_by_render_doc": 1882,
+      "final_revision": 3
+    },
+    {
+      "scenario": "C: Cold /status (fast-path)",
+      "turns": 1,
+      "cli_calls": 0,
+      "cli_ms": 0,
+      "skill_files_loaded": 1,
+      "skill_input_tokens": 899,
+      "state_read_tokens": 771,
+      "output_tokens_saved_by_render_doc": 0,
+      "final_revision": 3
+    },
+    {
+      "scenario": "D: Post-approval /revise",
+      "turns": 2,
+      "cli_calls": 3,
+      "cli_ms": 187,
+      "skill_files_loaded": 3,
+      "skill_input_tokens": 5079,
+      "state_read_tokens": 720,
+      "output_tokens_saved_by_render_doc": 1020,
+      "final_revision": 2
+    }
+  ]
+}

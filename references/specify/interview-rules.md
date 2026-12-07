@@ -20,13 +20,9 @@ Prioritize: **1. Open blockers/conflicts → 2. Phase 01 MVR milestones (`R01, R
 - **Types:** `SINGLE_CHOICE`, `MULTIPLE_CHOICE`, `CONFIRMATION`, `OPEN_TEXT` (use `OPEN_TEXT` for business facts; offer 2–3 tailored options with 1 justified recommendation for directional choices).
 - **Delegation:** Offer delegation only on delegable categories (never on `R01` core product identity or explicit hard constraints).
 
-```text
-Q<ID> — <Decision> (<Rxx>)
-A. <Option> — Recommended: <1-line project-specific rationale>
-B. <Alternative>
-C. <Alternative>
-(Reply with A/B/C, custom details, or delegate within this scope.)
-```
+- **Interactive UI First (`ask_question`):** Whenever the harness provides an interactive question tool (`ask_question`), **call `ask_question`** after persisting `pending_questions` instead of printing plain text/code blocks (do not repeat the options in chat). Put the recommended choice first prefixed with `(Recommended)` (plus a `"Delegate to agent (use recommended)"` option when delegable; the UI automatically adds `"Other"` for custom input).
+- **Text Fallback (only if `ask_question` is unavailable or pure `OPEN_TEXT`):** Use clean Markdown bullets — never wrap questions inside ```` ```text ```` code fences:
+  - **Q\<ID\> — \<Decision\> (\<Rxx\>):** `A.` \<Option\> *(Recommended: 1-line rationale)* | `B.` \<Alternative\> | `C.` \<Alternative\> — reply `A/B/C`, custom details, or delegate.
 
 ## 4. Answer Matching & Reconciliation (Step 06)
 

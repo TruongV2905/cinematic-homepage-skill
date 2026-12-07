@@ -18,31 +18,30 @@ Load a file **only** when entering its trigger condition. Never preload all refe
 
 ## 3. Deterministic CLI Reference
 
-Execute from project workspace root (`<skill>` = skill root). Use `node ...mjs` by default (drop-in `.py` scripts with identical flags also exist). Do not read script source or template files unless debugging.
+Execute from project workspace root (`<skill>` = skill root). Use `node ...mjs` by default (drop-in `.py` scripts with identical flags also exist). Do **not** read script source or template files unless debugging, and do **not** create temporary `*_payload.json` files in the project workspace (pipe JSON via `--payload-stdin`).
 
-- **Init (Step 01.2):** `node "<skill>/scripts/update-requirements.mjs" --init --state-dir docs/homepage` (`--force` to overwrite after user confirmation)
-- **Delta Update (Steps 02–07):** `node "<skill>/scripts/update-requirements.mjs" --state-dir docs/homepage --payload-file <json_path>` (or `--payload '<json>'`). Add `--render-doc` whenever `REQUIREMENTS.md` (`DRAFT` or `MVR_BASELINE`) needs rendering.
-  ```json
+- **1-Call Init + Delta + MVR Review Check + Render (Steps 01–07):**
+  ```powershell
+  @'
   {
-    "change_type": "ENRICHMENT|REFINEMENT|MATERIAL_CHANGE|CONFLICT|CLARIFICATION|NO_CHANGE",
     "reason": "Short summary",
-    "increment_round": false,
-    "issue_attempts": {"R06": 1},
     "requirements": {
-      "R01": {"status": "CLEAR", "maturity": "INITIAL", "value": "...", "source": "user|project_context|agent_proposal|assumption|delegated", "constraints": [], "assumptions": [], "rationale": "...", "delegated_scope": "...", "deferred": {"detail": "...", "reason": "...", "resolution_deadline": "Phase 03", "affected_phases": ["03"]}}
-    },
-    "pending_questions": [{"question_id": "Q01", "requirement_id": "R06", "type": "SINGLE_CHOICE", "based_on_revision": 1, "options": ["A", "B"], "recommended": "A"}],
-    "remove_question_ids": ["Q01"],
-    "deferred_decisions": [{"requirement_id": "R08", "detail": "...", "reason": "...", "resolution_deadline": "Phase 07", "affected_phases": ["07"]}],
-    "blockers": [{"blocker_id": "B01", "requirement_id": "R01", "reason": "...", "target_phase": "Phase 02", "status": "OPEN"}],
-    "review": {"status": "NOT_STARTED|PENDING_APPROVAL|APPROVED|NEEDS_REVIEW", "reviewed_revision": 1},
-    "pending_action": "ANSWER_QUESTIONS|RESOLVE_BLOCKERS|REVIEW_REQUIREMENTS|null",
-    "phase_status": "IN_PROGRESS|WAITING_USER|NEEDS_REVIEW|BLOCKED"
+      "R01": {"status": "CONFIRMED", "maturity": "INITIAL", "value": "...", "source": "user"}
+    }
   }
+  '@ | node "<skill>/scripts/update-requirements.mjs" --state-dir docs/homepage --ensure-init --payload-stdin --auto-review-mvr --render-doc
   ```
-- **Approve & Render Baseline (Step 07A + Step 08):** `node "<skill>/scripts/update-requirements.mjs" --state-dir docs/homepage --approve --render-doc` *(confirms `PROPOSED` items without revision drift, marks `APPROVED`, renders `MVR_BASELINE`)*.
-- **Validate Gate A (Step 07):** `node "<skill>/scripts/validate-requirements.mjs" --state-dir docs/homepage --mode mvr`
-- **Validate Gate B & Complete (Step 09):** `node "<skill>/scripts/validate-requirements.mjs" --state-dir docs/homepage --mode final --mark-passed`
+  - Optional top-level keys (include only when non-default): `change_type` (`ENRICHMENT` default | `REFINEMENT` | `MATERIAL_CHANGE` | `CONFLICT` | `CLARIFICATION` | `NO_CHANGE`), `increment_round`, `pending_questions`, `remove_question_ids`, `deferred_decisions`, `blockers`, `review`, `pending_action`, `phase_status`.
+  - Optional per-requirement keys (include only when non-empty): `constraints`, `assumptions`, `rationale`, `delegated_scope` (required if `DELEGATED`), `deferred` (`{detail, reason, resolution_deadline, affected_phases}` — required if `DEFERRED`).
+  - `--ensure-init`: auto-initializes state if `interview-state.json` is absent (saves separate `--init` call).
+  - `--auto-review-mvr`: checks Gate A automatically; if MVR passes and `pending_questions` is empty, transitions to `review.status = "PENDING_APPROVAL"`, `pending_action = "REVIEW_REQUIREMENTS"`, `phase_status = "WAITING_USER"` in the same call.
+  - `--render-doc`: deterministically writes `docs/homepage/REQUIREMENTS.md` and stamps `published_revision`. **Never re-read `REQUIREMENTS.md` afterwards** — summarize directly from your committed payload.
+- **1-Call Approve + Render Baseline + Gate B Complete (Step 07A → 09):**
+  `node "<skill>/scripts/update-requirements.mjs" --state-dir docs/homepage --approve --render-doc --mark-passed`
+  *(Confirms `PROPOSED` items without revision drift, marks `APPROVED`, renders `MVR_BASELINE`, validates Gate B, sets `PASSED` and `next_available_phase = "02"` in 1 call.)*
+- **Standalone Init / Validate (only when needed):**
+  - `node "<skill>/scripts/update-requirements.mjs" --init --state-dir docs/homepage` (`--force` to overwrite after user confirmation)
+  - `node "<skill>/scripts/validate-requirements.mjs" --state-dir docs/homepage --mode mvr|final` (`--mark-passed` with `--mode final`)
 
 ---
 
@@ -71,7 +70,11 @@ Inspect `docs/homepage/` state without modifying it. Priority: **1. Explicit com
 
 ### Step 02 — Extract Requirements
 
-Load `requirement-matrix.md`. Map user input and relevant workspace evidence to `R01`–`R12`, distinguishing user facts, project evidence, proposals, assumptions, and delegations. Load `change-management.md` if existing confirmed/approved values change. Persist delta → **Step 03**.
+Load `requirement-matrix.md`. Map user input and relevant workspace evidence to `R01`–`R12`, distinguishing user facts, project evidence, proposals, assumptions, and delegations.
+- **Compact Payload Rule:** Patch only requirements with new evidence, scheduled deferrals, or required MVR milestones (`R01, R03, R04, R06, R09, R12`); omit untouched `MISSING` items and empty/null fields. Keep agent-written prose concise (1 short phrase/sentence per field), **while preserving all exact user-provided specifications** (colors, fonts, CTA text, deadlines, asset/perf limits, URLs).
+- **Downstream Handoff & R12:** Whenever any `Rxx` postpones details to a later phase (e.g., `R02/R06` palette/styleframes → Phase `02`, `R05/R07` storyboard → Phase `03`, `R08` timelines → Phase `07`), record its `deferred` object or `deferred_decisions` entry (`{requirement_id, detail, reason, resolution_deadline, affected_phases}`); format `R12.value` as an array of 3–5 checkable criteria.
+- Load `change-management.md` if existing confirmed/approved values change.
+- If MVR can be evaluated/resolved directly (no interview needed), run `--ensure-init --payload-stdin --auto-review-mvr --render-doc` in one call → **Step 07** (or **Step 04/05** if `mvr_ready: false`).
 
 ### Step 03 — Evaluate Requirements
 
@@ -87,7 +90,7 @@ Choose per unresolved item (preferring extraction and recommendation over questi
 ### Step 05 — Conduct Interview
 
 Load `interview-rules.md`.
-- **If `interview_round < max_rounds`:** Persist `pending_questions` (with `based_on_revision`), `"increment_round": true`, `"pending_action": "ANSWER_QUESTIONS"`, `"phase_status": "WAITING_USER"`. Present questions and **STOP** (never enter Step 06 without new user input).
+- **If `interview_round < max_rounds`:** First persist `pending_questions` (with `based_on_revision`), `"increment_round": true`, `"pending_action": "ANSWER_QUESTIONS"`, `"phase_status": "WAITING_USER"`. Then present options via **`ask_question`** (when available, without repeating options in chat; on response proceed directly to **Step 06**) — or clean Markdown bullets and **STOP** if `ask_question` is unavailable. (Never enter Step 06 without user input.)
 - **If budget exhausted:** Apply permitted fallbacks and re-check MVR. If blockers remain, persist `RESOLVE_BLOCKERS` + `WAITING_USER` with `--render-doc` (`DRAFT`), report blockers, and **STOP**; else → **Step 07**.
 
 ### Step 06 — Process User Response
@@ -98,11 +101,11 @@ Load `interview-rules.md`. Match replies to `pending_questions`, update affected
 
 ### Step 07 — Review Requirements
 
-Run `node "<skill>/scripts/validate-requirements.mjs" --state-dir docs/homepage --mode mvr`.
+If `--auto-review-mvr` did not already confirm `mvr_ready: true`, run `validate-requirements.mjs --mode mvr`.
 - **Gate A fails:** Persist `RESOLVE_BLOCKERS` (or `ANSWER_QUESTIONS`) + `WAITING_USER` with `--render-doc` (`DRAFT`), report blockers, **STOP**.
-- **Gate A passes:** Summarize baseline, active proposals, assumptions, deferrals/deadlines, and acceptance criteria.
-  - **Case A (Authorized for current `revision`):** Run `node "<skill>/scripts/update-requirements.mjs" --state-dir docs/homepage --approve --render-doc` → **Step 09**.
-  - **Case B (Approval needed):** Persist `review = {status: "PENDING_APPROVAL", reviewed_revision: <revision>}`, `pending_action = "REVIEW_REQUIREMENTS"`, `phase_status = "WAITING_USER"`. Present summary, ask approval, **STOP**.
+- **Gate A passes:** Present a concise review summary directly from committed state (**do not re-read `REQUIREMENTS.md`**; keep reply ≤ 10 bullet lines covering confirmed MVR, `PROPOSED`/`DELEGATED`/`ASSUMED` items, deferrals/deadlines, and `docs/homepage/REQUIREMENTS.md`).
+  - **Case A (Authorized for current `revision`):** Run `node "<skill>/scripts/update-requirements.mjs" --state-dir docs/homepage --approve --render-doc --mark-passed` → report completion (**Step 09**).
+  - **Case B (Approval needed):** If not already transitioned by `--auto-review-mvr`, persist `review = {status: "PENDING_APPROVAL", reviewed_revision: <revision>}`, `pending_action = "REVIEW_REQUIREMENTS"`, `phase_status = "WAITING_USER"` with `--render-doc`. Present the concise summary, ask approval, **STOP**.
   - **Case C (Review reply):**
     - *Approves current `reviewed_revision == revision`:* Execute **Case A** (if `reviewed_revision != revision`, reject stale approval and re-run **Case B**).
     - *Changes/rejects items:* Apply `change-management.md`, invalidate approval, clear review action, persist → **Step 03**.
@@ -110,12 +113,12 @@ Run `node "<skill>/scripts/validate-requirements.mjs" --state-dir docs/homepage 
 
 ### Step 08 — Generate Requirement Document
 
-Handled deterministically by `update-requirements.mjs --state-dir docs/homepage --render-doc` (already executed in Step 07 Case A), updating `REQUIREMENTS.md` and `published_revision = revision` → **Step 09**.
+Handled deterministically by `--render-doc` (already executed in Step 07). Never re-read `REQUIREMENTS.md` just to summarize it.
 
 ### Step 09 — Final Validation
 
-Run `node "<skill>/scripts/validate-requirements.mjs" --state-dir docs/homepage --mode final --mark-passed`.
-- **`valid: true`:** Atomically marks `phase_status = "PASSED"` and `next_available_phase = "02"`. Report concise completion summary (status, artifacts, key assumptions/deferrals, next phase `02`) and **STOP**.
+Handled atomically by `--approve --render-doc --mark-passed` (or `validate-requirements.mjs --mode final --mark-passed`).
+- **`valid: true` / `gate_b_valid: true`:** Report completion in ≤ 5 concise bullets (`PASSED`, revision, artifact paths, key assumptions/deferrals, next phase `02`) and **STOP**.
 - **`valid: false` (missing/stale user approval or facts):** Set `REVIEW_REQUIREMENTS` or `RESOLVE_BLOCKERS` + `WAITING_USER`, persist, report needed input, **STOP**.
 - **`valid: false` (technical/schema error):** Set `phase_status = "BLOCKED"`, record blocker, report exact errors, **STOP**.
 
